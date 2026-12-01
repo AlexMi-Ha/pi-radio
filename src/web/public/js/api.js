@@ -3,6 +3,9 @@ class Api {
     async getState() {
         return await this.get('/state');
     }
+    async getDebugInfo() {
+        return await this.get('/debug');
+    }
     async setPower(isPowered) {
         return await this.post('/power', {"power": isPowered});
     }
