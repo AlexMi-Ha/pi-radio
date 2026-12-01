@@ -4,6 +4,7 @@ import path from "path";
 import { Power, PresetMode ,Mode, State, isPresetMode, _presetModes } from "../../core/models/State";
 import { ApiPort } from "../../core/ports/ApiPort";
 import { Preset, PresetPort } from "../../core/ports/PresetPort";
+import { SystemInfoPort } from "../../core/ports/SystemInfoPort";
 import { logger } from "../../core/util/Logger";
 
 export class ApiAdapter implements ApiPort {
@@ -12,6 +13,7 @@ export class ApiAdapter implements ApiPort {
     private server?: http.Server;
     private port: number;
     private presetPort : PresetPort;
+    private systemInfoPort: SystemInfoPort;
 
     private callbacks: {
         setPower?: (state: Power) => Promise<void>,
@@ -41,8 +43,9 @@ export class ApiAdapter implements ApiPort {
         this.callbacks.getState = callback;
     }
 
-    constructor(presetPort : PresetPort, port: number) {
+    constructor(presetPort : PresetPort, systemInfoPort: SystemInfoPort, port: number) {
         this.presetPort = presetPort;
+        this.systemInfoPort = systemInfoPort;
         this.port = port;
         this.app = express();
         this.app.use(express.json());
@@ -73,6 +76,16 @@ export class ApiAdapter implements ApiPort {
             }
             const state = this.callbacks.getState?.();
             res.json(state);
+        });
+
+        this.app.get('/api/debug', async (req, res) => {
+            try {
+                res.json(await this.systemInfoPort.getDebugInfo());
+            } catch (err) {
+                logger.error('[Api] getDebugInfo failed:', err);
+                res.statusCode = 500;
+                res.send('Failed to read debug info');
+            }
         });
 
         this.app.post('/api/power', async (req, res) => {

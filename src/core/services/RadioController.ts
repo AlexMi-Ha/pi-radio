@@ -6,6 +6,7 @@ import { InputPort } from "../ports/InputPort";
 import { OutputPort } from "../ports/OutputPort";
 import { PresetPort } from "../ports/PresetPort";
 import { SettingsPort } from "../ports/SettingsPort";
+import { DebugInfo, SystemInfoPort } from "../ports/SystemInfoPort";
 import { AsyncProcessor } from "../util/AsyncProcessor";
 import { clamp, wrap } from "../util/util";
 import { logger } from "../util/Logger";
@@ -36,6 +37,20 @@ const LOADING_BAR_ANIMATION_INTERVAL_MS = 150;
 // a fallback the "Pairing" display would otherwise blink forever.
 const PAIRING_TIMEOUT_MS = 2 * 60 * 1000;
 
+// Debug mode: a long press of the action button takes over the LCD to show
+// Pi diagnostics, paged through with the volume knob (one page per detent).
+const DEBUG_REFRESH_INTERVAL_MS = 3000;
+type DebugPage = "temp" | "throttle" | "uptime" | "memory" | "disk" | "wifi" | "audio";
+const DEBUG_PAGES: DebugPage[] = ["temp", "throttle", "uptime", "memory", "disk", "wifi", "audio"];
+
+// Independent of debug mode: a periodic check during normal use that warns
+// (via a transient banner) when CPU temperature - used as a proxy for how
+// warm the PLA case is getting, not a direct case measurement - crosses a
+// threshold. Kept short/frequent-but-cheap since it just reads a sysfs file.
+const TEMP_WARNING_CHECK_INTERVAL_MS = 15 * 1000;
+const TEMP_WARNING_DISPLAY_DURATION_MS = 4000;
+const DEFAULT_TEMP_WARNING_C = 55;
+
 export class RadioController {
 
     private inputPort : InputPort;
@@ -45,6 +60,7 @@ export class RadioController {
     private apiPort: ApiPort;
     private presetPort: PresetPort;
     private settingsPort: SettingsPort;
+    private systemInfoPort: SystemInfoPort;
 
     private powerAsyncProcessor: AsyncProcessor;
     private modeAsyncProcessor: AsyncProcessor;
@@ -56,6 +72,15 @@ export class RadioController {
     private loadingAnimationHandle: ReturnType<typeof setInterval> | undefined;
     private loadingAnimationPos = 0;
 
+    // Debug-mode display navigation - pure UI bookkeeping, not radio state,
+    // so it lives here rather than on State (same precedent as loadingAnimationPos).
+    private debugPageIndex = 0;
+    private debugRefreshHandle: ReturnType<typeof setInterval> | undefined;
+    private lastDebugInfo: DebugInfo | undefined;
+
+    private tempWarningCheckHandle: ReturnType<typeof setInterval> | undefined;
+    private readonly temperatureWarningC: number;
+
     private state: State;
 
     constructor(params: {
@@ -66,7 +91,9 @@ export class RadioController {
         apiPort: ApiPort,
         presetPort: PresetPort,
         settingsPort: SettingsPort,
-        state: State
+        systemInfoPort: SystemInfoPort,
+        state: State,
+        temperatureWarningC?: number
     }) {
         this.inputPort = params.inputPort;
         this.outputPort = params.outputPort;
@@ -75,7 +102,9 @@ export class RadioController {
         this.apiPort = params.apiPort;
         this.presetPort = params.presetPort;
         this.settingsPort = params.settingsPort;
+        this.systemInfoPort = params.systemInfoPort;
         this.state = params.state;
+        this.temperatureWarningC = params.temperatureWarningC ?? DEFAULT_TEMP_WARNING_C;
 
         this.powerAsyncProcessor = new AsyncProcessor();
         this.modeAsyncProcessor = new AsyncProcessor();
@@ -134,12 +163,31 @@ export class RadioController {
                 this.pairingAsyncProcessor.runSafe(() => this.onEnablePairing());
             }
         });
+        this.inputPort.onActionLongPress(() => {
+            if(this.state.power != "power") return;
+            this.state.debugMode = !this.state.debugMode;
+            if(this.state.debugMode) {
+                this.enterDebugMode();
+            }else {
+                this.exitDebugMode();
+            }
+        });
         this.inputPort.onVolumeChange((delta: number) => {
             if(this.state.power != "power") return;
+            if(this.state.debugMode) {
+                this.debugPageIndex = wrap(0, DEBUG_PAGES.length - 1, this.debugPageIndex, delta > 0 ? 1 : -1);
+                this.refreshDisplay();
+                return;
+            }
             this.volumeAsyncProcessor.runSafe(() => this.onSetVolume(this.state.volume + delta));
         });
         this.inputPort.onVolumeMute(() => {
             if(this.state.power != "power") return;
+            if(this.state.debugMode) {
+                this.state.debugMode = false;
+                this.exitDebugMode();
+                return;
+            }
             this.muteAsyncProcessor.runSafe(() => this.onSetMute(!this.state.muted));
         });
         this.inputPort.onPowerToggle(() => {
@@ -171,12 +219,18 @@ export class RadioController {
             });
             await this.audioPort.stop();
             this.stopLoadingAnimation();
+            this.stopTempWarningCheck();
+            if(this.state.debugMode) {
+                this.state.debugMode = false;
+                this.exitDebugMode();
+            }
             this.outputPort.idle();
             this.displayPort.setPower(false);
         }else {
             this.displayPort.setPower(true);
             await this.onSetMode(this.state.mode, true);
             await this.onSetVolume(this.state.volume);
+            this.startTempWarningCheck();
         }
     }
 
@@ -278,6 +332,104 @@ export class RadioController {
         return before + VOLUME_BAR_FILLED_CHAR.repeat(LOADING_BAR_SEGMENT_WIDTH) + after;
     }
 
+    private enterDebugMode(): void {
+        this.debugPageIndex = 0;
+        this.lastDebugInfo = undefined;
+        this.refreshDebugInfo();
+        this.refreshDisplay();
+        if(this.debugRefreshHandle) {
+            return;
+        }
+        this.debugRefreshHandle = setInterval(() => this.refreshDebugInfo(), DEBUG_REFRESH_INTERVAL_MS);
+    }
+
+    private exitDebugMode(): void {
+        if(this.debugRefreshHandle) {
+            clearInterval(this.debugRefreshHandle);
+            this.debugRefreshHandle = undefined;
+        }
+        this.refreshDisplay();
+    }
+
+    private refreshDebugInfo(): void {
+        if(!this.state.debugMode) {
+            return;
+        }
+        this.systemInfoPort.getDebugInfo()
+            .then((info) => {
+                this.lastDebugInfo = info;
+                if(this.state.debugMode) {
+                    this.refreshDisplay();
+                }
+            })
+            .catch((err) => logger.error("[RadioController] Failed to read debug info:", err));
+    }
+
+    private debugDisplayLines(): [string, string | undefined, { blink?: boolean } | undefined] {
+        const info = this.lastDebugInfo;
+        if(!info) {
+            return ["Debug", "Loading...", undefined];
+        }
+
+        const page = DEBUG_PAGES[this.debugPageIndex] ?? "temp";
+        switch(page) {
+            case "temp": {
+                const flag = info.throttled.throttled || info.throttled.underVoltage ? "!" : "";
+                return ["CPU Temp" + flag, `${info.cpuTempC.toFixed(1)}C  ${info.cpuFreqMhz}MHz`, undefined];
+            }
+            case "throttle": {
+                const flags = (t: typeof info.throttled) => `${t.underVoltage ? "UV " : ""}${t.frequencyCapped ? "FC " : ""}${t.throttled ? "TH " : ""}${t.softTempLimit ? "ST" : ""}`.trim();
+                const now = flags(info.throttled) || "OK";
+                const boot = flags(info.throttledSinceBoot) || "OK";
+                return ["Throttle: " + now, "Since boot: " + boot, undefined];
+            }
+            case "uptime": {
+                const totalMinutes = Math.floor(info.uptimeSeconds / 60);
+                const days = Math.floor(totalMinutes / 1440);
+                const hours = Math.floor((totalMinutes % 1440) / 60);
+                const minutes = totalMinutes % 60;
+                return ["Uptime", `${days}d ${hours}h ${minutes}m`, undefined];
+            }
+            case "memory": {
+                const load = info.loadAverage.map((l) => l.toFixed(2)).join(" ");
+                return ["Memory", `${info.memory.usedMb}/${info.memory.totalMb}MB L:${load}`, undefined];
+            }
+            case "disk":
+                return ["Disk", `${info.disk.usedMb}/${info.disk.totalMb}MB used`, undefined];
+            case "wifi": {
+                const signal = info.wifi.dbm !== undefined ? `${info.wifi.dbm}dBm` : "N/A";
+                return ["WiFi " + (info.wifi.ssid ?? "N/A"), `${signal} ${info.wifi.ip ?? ""}`, undefined];
+            }
+            case "audio":
+                return ["Audio Device", info.audioDeviceDetected ? "Detected" : "NOT FOUND", undefined];
+        }
+    }
+
+    private startTempWarningCheck(): void {
+        if(this.tempWarningCheckHandle) {
+            return;
+        }
+        this.tempWarningCheckHandle = setInterval(() => {
+            if(this.state.debugMode) {
+                return;
+            }
+            this.systemInfoPort.getCpuTempC()
+                .then((tempC) => {
+                    if(tempC >= this.temperatureWarningC) {
+                        this.displayPort.showTransient("Warning", `Case warm ${tempC.toFixed(0)}C`, TEMP_WARNING_DISPLAY_DURATION_MS);
+                    }
+                })
+                .catch((err) => logger.error("[RadioController] Failed to read CPU temperature:", err));
+        }, TEMP_WARNING_CHECK_INTERVAL_MS);
+    }
+
+    private stopTempWarningCheck(): void {
+        if(this.tempWarningCheckHandle) {
+            clearInterval(this.tempWarningCheckHandle);
+            this.tempWarningCheckHandle = undefined;
+        }
+    }
+
     private async onSetMute(muted: boolean): Promise<void> {
         if(this.state.muted == muted) {
             return;
@@ -348,6 +500,9 @@ export class RadioController {
     }
 
     private displayLines(): [string, string | undefined, { blink?: boolean } | undefined] {
+        if(this.state.debugMode) {
+            return this.debugDisplayLines();
+        }
         if(this.state.mode == "internet_radio") {
             const name = this.presetPort.getNameByPreset("internet_radio", this.state.preset);
             const value = this.presetPort.getValueByPreset("internet_radio", this.state.preset);
