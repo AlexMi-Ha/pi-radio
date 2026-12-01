@@ -27,6 +27,7 @@ function request(port: number, method: string, path: string, body?: any): Promis
 
 describe('ApiAdapter', () => {
     let presetPort: any;
+    let systemInfoPort: any;
     let adapter: ApiAdapter;
     const port = 4291;
 
@@ -43,7 +44,11 @@ describe('ApiAdapter', () => {
             setValueForPreset: jest.fn(),
             setNameForPreset: jest.fn()
         };
-        adapter = new ApiAdapter(presetPort, port);
+        systemInfoPort = {
+            getCpuTempC: jest.fn().mockResolvedValue(45),
+            getDebugInfo: jest.fn().mockResolvedValue({ cpuTempC: 45 })
+        };
+        adapter = new ApiAdapter(presetPort, systemInfoPort, port);
         adapter.start();
         setTimeout(done, 50);
     });
@@ -101,6 +106,21 @@ describe('ApiAdapter', () => {
         expect(res.status).toBe(200);
         expect(setMute).toHaveBeenCalledWith(true);
         expect(res.body).toEqual({ muted: true });
+    });
+
+    test('GET /api/debug returns the system info port payload', async () => {
+        const res = await request(port, 'GET', '/api/debug');
+
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ cpuTempC: 45 });
+    });
+
+    test('GET /api/debug returns 500 when getDebugInfo rejects', async () => {
+        systemInfoPort.getDebugInfo.mockRejectedValue(new Error('boom'));
+
+        const res = await request(port, 'GET', '/api/debug');
+
+        expect(res.status).toBe(500);
     });
 
     test('POST /api/preset/:mode/:presetId rejects an out-of-range id', async () => {

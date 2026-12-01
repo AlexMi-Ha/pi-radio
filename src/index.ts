@@ -1,3 +1,4 @@
+import path from "path";
 import { ApiAdapter } from "./adapters/api/ApiAdapter";
 import { AudioAdapter } from "./adapters/audio/AudioAdapter";
 import { BluetoothAudioProvider } from "./adapters/audio/providers/BluetoothAudioProvider";
@@ -9,8 +10,11 @@ import { MockInputAdapter } from "./adapters/input/MockInputAdapter";
 import { MockOutputAdapter } from "./adapters/output/MockOutputAdapter";
 import { PersistentPresetAdapter } from "./adapters/preset/PersistentPresetAdapter";
 import { PersistentSettingsAdapter } from "./adapters/settings/PersistentSettingsAdapter";
+import { MockSystemInfoPort } from "./adapters/system/MockSystemInfoPort";
+import { SysfsSystemInfoPort } from "./adapters/system/SysfsSystemInfoPort";
 import { DisplayPort } from "./core/ports/DisplayPort";
 import { InputPort } from "./core/ports/InputPort";
+import { SystemInfoPort } from "./core/ports/SystemInfoPort";
 import { State } from "./core/models/State";
 import { RadioController } from "./core/services/RadioController";
 import { configureFileLogging, logger } from "./core/util/Logger";
@@ -44,6 +48,7 @@ function createInputAdapter(useHardware: boolean): InputPort & { start(): void }
     encoderBPin: envInt("PI_RADIO_GPIO_ENCODER_B", 24),
     encoderButtonPin: envInt("PI_RADIO_GPIO_ENCODER_BTN", 25),
     volumeStepPerDetent: envInt("PI_RADIO_VOLUME_STEP", 6),
+    actionLongPressMs: envInt("PI_RADIO_ACTION_LONG_PRESS_MS", 700),
   });
 }
 
@@ -54,6 +59,18 @@ function createDisplayAdapter(useHardware: boolean): DisplayPort {
   return new AipI2cLcdDisplayPort({
     busNumber: envInt("PI_RADIO_I2C_BUS", 1),
     address: envInt("PI_RADIO_I2C_LCD_ADDRESS", 0x3e, 16),
+  });
+}
+
+function createSystemInfoAdapter(useHardware: boolean): SystemInfoPort {
+  if (!useHardware) {
+    return new MockSystemInfoPort();
+  }
+  const presetsPath = process.env.PI_RADIO_PRESETS_PATH;
+  return new SysfsSystemInfoPort({
+    wifiInterface: process.env.PI_RADIO_WIFI_INTERFACE ?? "wlan0",
+    temperatureWarningC: envInt("PI_RADIO_TEMP_WARNING_C", 55),
+    ...(presetsPath ? { dataPath: path.dirname(presetsPath) } : {}),
   });
 }
 
@@ -69,13 +86,14 @@ const displayAdapter = createDisplayAdapter(useHardware);
 
 const settingsAdapter = new PersistentSettingsAdapter(process.env.PI_RADIO_SETTINGS_PATH);
 const presetAdapter = new PersistentPresetAdapter(process.env.PI_RADIO_PRESETS_PATH);
+const systemInfoAdapter = createSystemInfoAdapter(useHardware);
 
 const audioAdapter = new AudioAdapter([
   new InternetRadioAudioProvider(presetAdapter),
   new BluetoothAudioProvider(),
 ]);
 
-const apiAdapter = new ApiAdapter(presetAdapter, 4200);
+const apiAdapter = new ApiAdapter(presetAdapter, systemInfoAdapter, 4200);
 
 // ----------
 // Core
@@ -93,6 +111,7 @@ const initialState: State = {
   pairing: false,
   connected: false,
   muted: false,
+  debugMode: false,
   nowPlaying: {},
 };
 
@@ -104,7 +123,9 @@ const controller = new RadioController({
   apiPort: apiAdapter,
   presetPort: presetAdapter,
   settingsPort: settingsAdapter,
+  systemInfoPort: systemInfoAdapter,
   state: initialState,
+  temperatureWarningC: envInt("PI_RADIO_TEMP_WARNING_C", 55),
 });
 
 // -----------
