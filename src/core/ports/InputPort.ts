@@ -4,4 +4,5 @@ export interface InputPort {
     onModeToggle(callback: () => void): void;
     onPowerToggle(callback: () => void): void;
     onActionPress(callback: () => void): void;
+    onActionLongPress(callback: () => void): void;
 }

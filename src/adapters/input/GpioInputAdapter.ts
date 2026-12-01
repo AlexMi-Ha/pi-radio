@@ -13,6 +13,7 @@ export interface GpioInputAdapterOptions {
     buttonDebounceMs?: number;
     volumeStepPerDetent?: number;
     gpioChip?: string;
+    actionLongPressMs?: number;
 }
 
 // Quadrature decoding: pinState is the 2-bit reading (A<<1|B), which walks
@@ -51,11 +52,13 @@ export class GpioInputAdapter implements InputPort {
     private volumeMuteCallback?: () => void;
     private modeToggleCallback?: () => void;
     private actionCallback?: () => void;
+    private actionLongPressCallback?: () => void;
     private powerCallback?: () => void;
 
     private readonly chip: string;
     private readonly buttonDebounceMs: number;
     private readonly volumeStepPerDetent: number;
+    private readonly actionLongPressMs: number;
 
     private readonly powerPin: number;
     private readonly modePin: number;
@@ -66,6 +69,12 @@ export class GpioInputAdapter implements InputPort {
 
     private buttonMonitor?: ChildProcessWithoutNullStreams;
     private encoderMonitor?: ChildProcessWithoutNullStreams;
+    private actionMonitor?: ChildProcessWithoutNullStreams;
+
+    // Set on the action pin's falling edge (press), cleared on its next
+    // rising edge (release) - the elapsed time between the two decides
+    // short-press vs long-press.
+    private actionPressedAt: number | undefined;
 
     // Quadrature decoder state (see QUADRATURE_STEP above). gpiomon reports
     // edges, not levels, so each pin's current level is tracked
@@ -79,6 +88,7 @@ export class GpioInputAdapter implements InputPort {
         this.chip = options.gpioChip ?? "gpiochip0";
         this.buttonDebounceMs = options.buttonDebounceMs ?? 25;
         this.volumeStepPerDetent = options.volumeStepPerDetent ?? 6;
+        this.actionLongPressMs = options.actionLongPressMs ?? 700;
 
         this.powerPin = options.powerButtonPin;
         this.modePin = options.modeButtonPin;
@@ -104,6 +114,10 @@ export class GpioInputAdapter implements InputPort {
         this.actionCallback = callback;
     }
 
+    onActionLongPress(callback: () => void): void {
+        this.actionLongPressCallback = callback;
+    }
+
     onPowerToggle(callback: () => void): void {
         this.powerCallback = callback;
     }
@@ -115,7 +129,7 @@ export class GpioInputAdapter implements InputPort {
         // debounce (not software, unlike the previous onoff-based adapter)
         // covers contact bounce.
         this.buttonMonitor = this.spawnMonitor(
-            [this.powerPin, this.modePin, this.actionPin, this.encoderBtnPin],
+            [this.powerPin, this.modePin, this.encoderBtnPin],
             ["--edges", "falling", "--debounce-period", String(this.buttonDebounceMs), "--format", "%o"],
             (line) => this.handleButtonEvent(line)
         );
@@ -127,6 +141,16 @@ export class GpioInputAdapter implements InputPort {
             [this.encoderAPin, this.encoderBPin],
             ["--edges", "both", "--format", "%o %e"],
             (line) => this.handleEncoderEvent(line)
+        );
+
+        // The action button gets its own monitor (rather than joining
+        // buttonMonitor) because it alone needs press/release timing to
+        // distinguish a short press from a long press - the other buttons
+        // only ever care about the press (falling) edge.
+        this.actionMonitor = this.spawnMonitor(
+            [this.actionPin],
+            ["--edges", "both", "--debounce-period", String(this.buttonDebounceMs), "--format", "%o %e"],
+            (line) => this.handleActionEvent(line)
         );
 
         logger.log("[GpioInput] GpioInputAdapter started.");
@@ -163,9 +187,6 @@ export class GpioInputAdapter implements InputPort {
             case this.modePin:
                 this.modeToggleCallback?.();
                 break;
-            case this.actionPin:
-                this.actionCallback?.();
-                break;
             case this.encoderBtnPin:
                 this.volumeMuteCallback?.();
                 break;
@@ -201,8 +222,36 @@ export class GpioInputAdapter implements InputPort {
         }
     }
 
+    private handleActionEvent(line: string): void {
+        const parts = line.trim().split(/\s+/);
+        const offset = parseInt(parts[0] ?? "", 10);
+        const edgeStr = parts[1];
+        if (Number.isNaN(offset) || offset !== this.actionPin || edgeStr === undefined) return;
+
+        const isFalling = edgeStr === "2"; // 1 = rising, 2 = falling
+        if (isFalling) {
+            this.actionPressedAt = Date.now();
+            return;
+        }
+
+        // Rising edge (release). A rising edge with no recorded press
+        // (e.g. a stray/duplicate edge, or the monitor having just
+        // started mid-press) is ignored rather than treated as a press.
+        if (this.actionPressedAt === undefined) return;
+
+        const heldMs = Date.now() - this.actionPressedAt;
+        this.actionPressedAt = undefined;
+
+        if (heldMs >= this.actionLongPressMs) {
+            this.actionLongPressCallback?.();
+        } else {
+            this.actionCallback?.();
+        }
+    }
+
     stop(): void {
         this.buttonMonitor?.kill();
         this.encoderMonitor?.kill();
+        this.actionMonitor?.kill();
     }
 }
