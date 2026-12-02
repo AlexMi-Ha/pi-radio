@@ -2,7 +2,7 @@ import { Mode, State } from "../models/State";
 import { DebugInfo, SystemInfoPort } from "../ports/SystemInfoPort";
 import { wrap } from "../util/util";
 import { logger } from "../util/Logger";
-import { DisplayService } from "./DisplayService";
+import { DebugDisplaySource, DisplayLines } from "./DebugDisplay";
 import { MaxTemperatureTracker } from "./MaxTemperatureTracker";
 
 // Debug mode: a long press of the action button takes over the LCD to show
@@ -15,35 +15,25 @@ function modeLabel(mode: Mode): string {
     return mode == "internet_radio" ? "Radio" : "BT";
 }
 
-export type DisplayLines = [string, string | undefined, { blink?: boolean } | undefined];
-
-export class DebugModeController {
+export class DebugModeController implements DebugDisplaySource {
 
     private debugPageIndex = 0;
     private debugRefreshHandle: ReturnType<typeof setInterval> | undefined;
     private lastDebugInfo: DebugInfo | undefined;
 
-    private displayService!: DisplayService;
-
     constructor(
         private state: State,
         private systemInfoPort: SystemInfoPort,
-        private maxTemperatureTracker: MaxTemperatureTracker
+        private maxTemperatureTracker: MaxTemperatureTracker,
+        private onChange: () => void
     ) {}
-
-    // Resolves the construction-order cycle with DisplayService (which needs
-    // a DebugModeController reference to render debug pages) - called once,
-    // immediately after both are constructed.
-    setDisplayService(displayService: DisplayService): void {
-        this.displayService = displayService;
-    }
 
     enter(): void {
         this.state.debugMode = true;
         this.debugPageIndex = 0;
         this.lastDebugInfo = undefined;
         this.refreshDebugInfo();
-        this.displayService.refresh();
+        this.onChange();
         if(this.debugRefreshHandle) {
             return;
         }
@@ -56,12 +46,12 @@ export class DebugModeController {
             clearInterval(this.debugRefreshHandle);
             this.debugRefreshHandle = undefined;
         }
-        this.displayService.refresh();
+        this.onChange();
     }
 
     page(delta: number): void {
         this.debugPageIndex = wrap(0, DEBUG_PAGES.length - 1, this.debugPageIndex, delta > 0 ? 1 : -1);
-        this.displayService.refresh();
+        this.onChange();
     }
 
     private refreshDebugInfo(): void {
@@ -73,7 +63,7 @@ export class DebugModeController {
                 this.lastDebugInfo = info;
                 this.maxTemperatureTracker.record(info.cpuTempC, this.state.mode);
                 if(this.state.debugMode) {
-                    this.displayService.refresh();
+                    this.onChange();
                 }
             })
             .catch((err) => logger.error("[DebugModeController] Failed to read debug info:", err));

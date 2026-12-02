@@ -4,7 +4,7 @@ import { MaxTemperatureTracker } from '../../../src/core/services/MaxTemperature
 describe('DebugModeController', () => {
 
     let systemInfoPort: any;
-    let displayService: any;
+    let onChange: jest.Mock;
     let state: any;
     let maxTemperatureTracker: MaxTemperatureTracker;
     let controller: DebugModeController;
@@ -27,13 +27,10 @@ describe('DebugModeController', () => {
         systemInfoPort = {
             getDebugInfo: jest.fn().mockResolvedValue(debugInfo)
         };
-        displayService = {
-            refresh: jest.fn()
-        };
+        onChange = jest.fn();
         state = { debugMode: false, mode: 'internet_radio' };
         maxTemperatureTracker = new MaxTemperatureTracker();
-        controller = new DebugModeController(state, systemInfoPort, maxTemperatureTracker);
-        controller.setDisplayService(displayService);
+        controller = new DebugModeController(state, systemInfoPort, maxTemperatureTracker, onChange);
     });
 
     afterEach(() => {
@@ -51,19 +48,19 @@ describe('DebugModeController', () => {
 
         expect(state.debugMode).toBe(true);
         expect(systemInfoPort.getDebugInfo).toHaveBeenCalled();
-        expect(displayService.refresh).toHaveBeenCalled();
+        expect(onChange).toHaveBeenCalled();
         expect(controller.getDisplayLines()).toEqual(["CPU Temp", "45.0C  1500MHz", undefined]);
     });
 
     test('exit() clears debugMode and refreshes the display', async () => {
         controller.enter();
         await Promise.resolve();
-        displayService.refresh.mockClear();
+        onChange.mockClear();
 
         controller.exit();
 
         expect(state.debugMode).toBe(false);
-        expect(displayService.refresh).toHaveBeenCalled();
+        expect(onChange).toHaveBeenCalled();
     });
 
     test('page() cycles through debug pages and wraps around', async () => {

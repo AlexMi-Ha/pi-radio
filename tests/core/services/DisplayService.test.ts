@@ -4,7 +4,7 @@ describe('DisplayService', () => {
 
     let displayPort: any;
     let presetPort: any;
-    let debugModeController: any;
+    let debugDisplaySource: any;
     let state: any;
     let service: DisplayService;
 
@@ -17,7 +17,7 @@ describe('DisplayService', () => {
             getNameByPreset: jest.fn().mockReturnValue(''),
             getValueByPreset: jest.fn().mockReturnValue('http://example.com/station')
         };
-        debugModeController = {
+        debugDisplaySource = {
             getDisplayLines: jest.fn().mockReturnValue(["Debug", "Loading...", undefined])
         };
         state = {
@@ -31,7 +31,7 @@ describe('DisplayService', () => {
             debugMode: false,
             nowPlaying: {}
         };
-        service = new DisplayService(state, displayPort, presetPort, debugModeController, 96);
+        service = new DisplayService(state, displayPort, presetPort, debugDisplaySource, 96);
     });
 
     afterEach(() => {
@@ -57,7 +57,7 @@ describe('DisplayService', () => {
         state.debugMode = true;
         service.refresh();
 
-        expect(debugModeController.getDisplayLines).toHaveBeenCalled();
+        expect(debugDisplaySource.getDisplayLines).toHaveBeenCalled();
         expect(displayPort.showLines).toHaveBeenCalledWith('Debug', 'Loading...');
     });
 

@@ -77,9 +77,12 @@ export class RadioController {
         this.pairingAsyncProcessor = new AsyncProcessor();
 
         const maxTemperatureTracker = new MaxTemperatureTracker();
-        this.debugModeController = new DebugModeController(this.state, params.systemInfoPort, maxTemperatureTracker);
+        // this.displayService isn't assigned until the next statement, but the
+        // closure below isn't invoked until later (enter()/exit()/page()), by
+        // which point it's set - this lets DebugModeController depend on a
+        // plain callback instead of a DisplayService reference.
+        this.debugModeController = new DebugModeController(this.state, params.systemInfoPort, maxTemperatureTracker, () => this.displayService.refresh());
         this.displayService = new DisplayService(this.state, this.displayPort, this.presetPort, this.debugModeController, VOLUME_MAX);
-        this.debugModeController.setDisplayService(this.displayService);
         this.temperatureMonitor = new TemperatureMonitor(this.state, params.systemInfoPort, this.displayPort, params.temperatureWarningC ?? DEFAULT_TEMP_WARNING_C, maxTemperatureTracker);
         this.pairingManager = new PairingManager(this.state, this.outputPort, this.displayService);
     }
