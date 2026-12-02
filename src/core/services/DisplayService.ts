@@ -1,8 +1,9 @@
 import { Mode, State } from "../models/State";
+import { DisplayLines } from "../models/DisplayLines";
 import { DisplayPort } from "../ports/DisplayPort";
 import { PresetPort } from "../ports/PresetPort";
 import { clamp } from "../util/util";
-import { DebugDisplaySource, DisplayLines } from "./DebugDisplay";
+import { DebugDisplaySource } from "./DebugDisplay";
 
 // HD44780-compatible character ROMs (shared by both the PCF8574 and
 // AiP31068L LCD adapters) map 0xFF to a solid filled square - using it here

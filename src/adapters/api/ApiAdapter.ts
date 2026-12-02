@@ -3,7 +3,8 @@ import http from "http";
 import path from "path";
 import { Power, PresetMode ,Mode, State, isPresetMode, _presetModes } from "../../core/models/State";
 import { ApiPort } from "../../core/ports/ApiPort";
-import { Preset, PresetPort } from "../../core/ports/PresetPort";
+import { Preset } from "../../core/models/Preset";
+import { PresetPort } from "../../core/ports/PresetPort";
 import { SystemInfoPort } from "../../core/ports/SystemInfoPort";
 import { logger } from "../../core/util/Logger";
 

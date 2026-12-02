@@ -1,9 +1,5 @@
 import { Mode, PresetMode } from "../models/State";
-
-export interface Preset {
-    name: string;
-    value: string;
-}
+import { Preset } from "../models/Preset";
 
 export interface PresetPort {
     getValueByPreset(mode: PresetMode, presetIdx: number): string;

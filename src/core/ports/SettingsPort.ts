@@ -1,10 +1,4 @@
-import { Mode } from "../models/State";
-
-export interface Settings {
-    mode: Mode;
-    volume: number;
-    preset: number;
-}
+import { Settings } from "../models/Settings";
 
 export interface SettingsPort {
     load(): Settings | undefined;

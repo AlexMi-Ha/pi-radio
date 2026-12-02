@@ -2,7 +2,9 @@ import { exec } from "child_process";
 import { promises as fs } from "fs";
 import * as os from "os";
 import { promisify } from "util";
-import { DebugInfo, SystemInfoPort, ThrottleFlags } from "../../core/ports/SystemInfoPort";
+import { SystemInfoPort } from "../../core/ports/SystemInfoPort";
+import { DebugInfo } from "../../core/models/DebugInfo";
+import { ThrottleFlags } from "../../core/models/ThrottleFlags";
 import { logger } from "../../core/util/Logger";
 
 const execAsync = promisify(exec);

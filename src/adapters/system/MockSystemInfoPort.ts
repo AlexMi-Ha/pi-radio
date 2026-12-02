@@ -1,5 +1,6 @@
 import * as os from "os";
-import { DebugInfo, SystemInfoPort } from "../../core/ports/SystemInfoPort";
+import { SystemInfoPort } from "../../core/ports/SystemInfoPort";
+import { DebugInfo } from "../../core/models/DebugInfo";
 
 export class MockSystemInfoPort implements SystemInfoPort {
     async getCpuTempC(): Promise<number> {

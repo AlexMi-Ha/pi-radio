@@ -1,10 +1,5 @@
 import { Mode } from "../models/State";
-
-export interface MaxTempReading {
-    tempC: number;
-    reachedAt: Date;
-    mode: Mode;
-}
+import { MaxTempReading } from "../models/MaxTempReading";
 
 // Tracks the highest CPU temperature seen since this process started (i.e.
 // "since boot" for practical purposes, since the app restarts on reboot).

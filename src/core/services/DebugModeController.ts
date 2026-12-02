@@ -1,8 +1,10 @@
 import { Mode, State } from "../models/State";
-import { DebugInfo, SystemInfoPort } from "../ports/SystemInfoPort";
+import { DebugInfo } from "../models/DebugInfo";
+import { SystemInfoPort } from "../ports/SystemInfoPort";
+import { DisplayLines } from "../models/DisplayLines";
 import { wrap } from "../util/util";
 import { logger } from "../util/Logger";
-import { DebugDisplaySource, DisplayLines } from "./DebugDisplay";
+import { DebugDisplaySource } from "./DebugDisplay";
 import { MaxTemperatureTracker } from "./MaxTemperatureTracker";
 
 // Debug mode: a long press of the action button takes over the LCD to show
