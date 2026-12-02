@@ -1,0 +1,39 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "name": "Name"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to the device. Check the host and port.",
+      "invalid_response": "The device responded, but not with a shape pi-radio expects. Check the host and port."
+    },
+    "abort": {
+      "already_configured": "This device is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "scan_interval": "Polling interval (seconds)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "bluetooth_connected": {
+        "name": "Bluetooth Connected"
+      },
+      "bluetooth_pairing": {
+        "name": "Bluetooth Pairing"
+      }
+    }
+  }
+}
