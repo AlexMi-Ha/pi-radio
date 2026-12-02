@@ -6,50 +6,22 @@ import { InputPort } from "../ports/InputPort";
 import { OutputPort } from "../ports/OutputPort";
 import { PresetPort } from "../ports/PresetPort";
 import { SettingsPort } from "../ports/SettingsPort";
-import { DebugInfo, SystemInfoPort } from "../ports/SystemInfoPort";
+import { SystemInfoPort } from "../ports/SystemInfoPort";
 import { AsyncProcessor } from "../util/AsyncProcessor";
 import { clamp, wrap } from "../util/util";
 import { logger } from "../util/Logger";
+import { DebugModeController } from "./DebugModeController";
+import { DisplayService } from "./DisplayService";
+import { PairingManager } from "./PairingManager";
+import { DEFAULT_TEMP_WARNING_C, TemperatureMonitor } from "./TemperatureMonitor";
 
 const MODES: Mode[] = ["internet_radio", "bluetooth"];
 
-// HD44780-compatible character ROMs (shared by both the PCF8574 and
-// AiP31068L LCD adapters) map 0xFF to a solid filled square - using it here
-// (rather than e.g. "█", which isn't representable as a single byte) keeps
-// RadioController's bar string paintable as-is by both adapters' writeChars.
-const VOLUME_BAR_WIDTH = 16;
-const VOLUME_BAR_FILLED_CHAR = "\xFF";
 const VOLUME_DISPLAY_DURATION_MS = 5000;
 // Capped at 96 (not 100) so it divides evenly into the 16-square display bar
 // (96 / 16 = 6) - every volume unit maps to exactly 1/6 of a square, instead
 // of rounding unevenly against 100.
 const VOLUME_MAX = 96;
-
-// Indeterminate "loading" indicator shown on line 2 while a station connects:
-// a short filled segment slides across the line, repeating until playback
-// starts (or the mode/preset/power changes away from it).
-const LOADING_BAR_WIDTH = 16;
-const LOADING_BAR_SEGMENT_WIDTH = 4;
-const LOADING_BAR_ANIMATION_INTERVAL_MS = 150;
-
-// Bonding/A2DP-connection isn't guaranteed to ever complete (e.g. a phone
-// backs out mid-pairing, or BlueZ never reports Device1.Connected) - without
-// a fallback the "Pairing" display would otherwise blink forever.
-const PAIRING_TIMEOUT_MS = 2 * 60 * 1000;
-
-// Debug mode: a long press of the action button takes over the LCD to show
-// Pi diagnostics, paged through with the volume knob (one page per detent).
-const DEBUG_REFRESH_INTERVAL_MS = 3000;
-type DebugPage = "temp" | "throttle" | "uptime" | "memory" | "disk" | "wifi" | "audio";
-const DEBUG_PAGES: DebugPage[] = ["temp", "throttle", "uptime", "memory", "disk", "wifi", "audio"];
-
-// Independent of debug mode: a periodic check during normal use that warns
-// (via a transient banner) when CPU temperature - used as a proxy for how
-// warm the PLA case is getting, not a direct case measurement - crosses a
-// threshold. Kept short/frequent-but-cheap since it just reads a sysfs file.
-const TEMP_WARNING_CHECK_INTERVAL_MS = 15 * 1000;
-const TEMP_WARNING_DISPLAY_DURATION_MS = 4000;
-const DEFAULT_TEMP_WARNING_C = 55;
 
 export class RadioController {
 
@@ -60,7 +32,6 @@ export class RadioController {
     private apiPort: ApiPort;
     private presetPort: PresetPort;
     private settingsPort: SettingsPort;
-    private systemInfoPort: SystemInfoPort;
 
     private powerAsyncProcessor: AsyncProcessor;
     private modeAsyncProcessor: AsyncProcessor;
@@ -68,18 +39,11 @@ export class RadioController {
     private muteAsyncProcessor: AsyncProcessor;
     private presetAsyncProcessor: AsyncProcessor;
     private pairingAsyncProcessor: AsyncProcessor;
-    private pairingTimeoutHandle: ReturnType<typeof setTimeout> | undefined;
-    private loadingAnimationHandle: ReturnType<typeof setInterval> | undefined;
-    private loadingAnimationPos = 0;
 
-    // Debug-mode display navigation - pure UI bookkeeping, not radio state,
-    // so it lives here rather than on State (same precedent as loadingAnimationPos).
-    private debugPageIndex = 0;
-    private debugRefreshHandle: ReturnType<typeof setInterval> | undefined;
-    private lastDebugInfo: DebugInfo | undefined;
-
-    private tempWarningCheckHandle: ReturnType<typeof setInterval> | undefined;
-    private readonly temperatureWarningC: number;
+    private debugModeController: DebugModeController;
+    private displayService: DisplayService;
+    private temperatureMonitor: TemperatureMonitor;
+    private pairingManager: PairingManager;
 
     private state: State;
 
@@ -102,9 +66,7 @@ export class RadioController {
         this.apiPort = params.apiPort;
         this.presetPort = params.presetPort;
         this.settingsPort = params.settingsPort;
-        this.systemInfoPort = params.systemInfoPort;
         this.state = params.state;
-        this.temperatureWarningC = params.temperatureWarningC ?? DEFAULT_TEMP_WARNING_C;
 
         this.powerAsyncProcessor = new AsyncProcessor();
         this.modeAsyncProcessor = new AsyncProcessor();
@@ -112,6 +74,12 @@ export class RadioController {
         this.muteAsyncProcessor = new AsyncProcessor();
         this.presetAsyncProcessor = new AsyncProcessor();
         this.pairingAsyncProcessor = new AsyncProcessor();
+
+        this.debugModeController = new DebugModeController(this.state, params.systemInfoPort);
+        this.displayService = new DisplayService(this.state, this.displayPort, this.presetPort, this.debugModeController, VOLUME_MAX);
+        this.debugModeController.setDisplayService(this.displayService);
+        this.temperatureMonitor = new TemperatureMonitor(this.state, params.systemInfoPort, this.displayPort, params.temperatureWarningC ?? DEFAULT_TEMP_WARNING_C);
+        this.pairingManager = new PairingManager(this.state, this.outputPort, this.displayService);
     }
 
     public init() {
@@ -126,22 +94,22 @@ export class RadioController {
         this.audioPort.onNowPlayingChanged((info) => {
             this.state.nowPlaying = info;
             if(info.loading) {
-                this.startLoadingAnimation();
+                this.displayService.startLoading();
             }else {
-                this.stopLoadingAnimation();
+                this.displayService.stopLoading();
             }
-            this.refreshDisplay();
+            this.displayService.refresh();
         });
 
         this.audioPort.onConnectionChanged((connected) => {
             logger.log(`[RadioController] Bluetooth connection changed: connected=${connected}`);
             this.state.connected = connected;
             if(connected) {
-                this.clearPairingTimeout();
+                this.pairingManager.clear();
                 this.state.pairing = false;
                 this.outputPort.setPairingState(false);
             }
-            this.refreshDisplay();
+            this.displayService.refresh();
         });
 
         // Apply the side effects (display/audio/output) matching the initial
@@ -165,18 +133,16 @@ export class RadioController {
         });
         this.inputPort.onActionLongPress(() => {
             if(this.state.power != "power") return;
-            this.state.debugMode = !this.state.debugMode;
             if(this.state.debugMode) {
-                this.enterDebugMode();
+                this.debugModeController.exit();
             }else {
-                this.exitDebugMode();
+                this.debugModeController.enter();
             }
         });
         this.inputPort.onVolumeChange((delta: number) => {
             if(this.state.power != "power") return;
             if(this.state.debugMode) {
-                this.debugPageIndex = wrap(0, DEBUG_PAGES.length - 1, this.debugPageIndex, delta > 0 ? 1 : -1);
-                this.refreshDisplay();
+                this.debugModeController.page(delta);
                 return;
             }
             this.volumeAsyncProcessor.runSafe(() => this.onSetVolume(this.state.volume + delta));
@@ -184,8 +150,7 @@ export class RadioController {
         this.inputPort.onVolumeMute(() => {
             if(this.state.power != "power") return;
             if(this.state.debugMode) {
-                this.state.debugMode = false;
-                this.exitDebugMode();
+                this.debugModeController.exit();
                 return;
             }
             this.muteAsyncProcessor.runSafe(() => this.onSetMute(!this.state.muted));
@@ -218,11 +183,10 @@ export class RadioController {
                 preset: this.state.preset
             });
             await this.audioPort.stop();
-            this.stopLoadingAnimation();
-            this.stopTempWarningCheck();
+            this.displayService.stopLoading();
+            this.temperatureMonitor.stop();
             if(this.state.debugMode) {
-                this.state.debugMode = false;
-                this.exitDebugMode();
+                this.debugModeController.exit();
             }
             this.outputPort.idle();
             this.displayPort.setPower(false);
@@ -230,7 +194,7 @@ export class RadioController {
             this.displayPort.setPower(true);
             await this.onSetMode(this.state.mode, true);
             await this.onSetVolume(this.state.volume);
-            this.startTempWarningCheck();
+            this.temperatureMonitor.start();
         }
     }
 
@@ -239,12 +203,12 @@ export class RadioController {
             return;
         }
         logger.log(`[RadioController] Setting mode: ${this.state.mode} -> ${mode}${force ? " (forced)" : ""}`);
-        this.clearPairingTimeout();
+        this.pairingManager.clear();
         this.state.mode = mode;
         this.state.pairing = false;
         this.state.connected = false;
         this.state.nowPlaying = {};
-        this.stopLoadingAnimation();
+        this.displayService.stopLoading();
 
         if(isPresetMode(this.state.mode) && this.presetPort.getNumPresets(this.state.mode) <= this.state.preset) {
             this.state.preset = 0;
@@ -259,8 +223,8 @@ export class RadioController {
             this.outputPort.idlePresetState();
         }
 
-        this.displayPort.showTransient(this.modeLabel(this.state.mode));
-        this.refreshDisplay();
+        this.displayService.showModeTransient(this.state.mode);
+        this.displayService.refresh();
 
         await this.audioPort.playMode(this.state.mode, this.state.preset);
     }
@@ -275,9 +239,9 @@ export class RadioController {
         logger.log(`[RadioController] Setting preset: ${this.state.preset} -> ${idx}`);
         this.state.preset = idx;
         this.state.nowPlaying = {};
-        this.stopLoadingAnimation();
+        this.displayService.stopLoading();
         this.outputPort.setPresetState(idx);
-        this.refreshDisplay();
+        this.displayService.refresh();
 
         await this.audioPort.playMode(this.state.mode, this.state.preset);
     }
@@ -295,139 +259,12 @@ export class RadioController {
             // Restore the persistent (non-muted) content first, so that once
             // the transient volume bar below expires, the display reverts to
             // it rather than to the stale "MUTED" screen.
-            this.refreshDisplay();
+            this.displayService.refresh();
         }
         if(changed || unmuted) {
-            this.displayPort.showTransient("Volume", this.volumeBar(this.state.volume), VOLUME_DISPLAY_DURATION_MS);
+            this.displayService.showVolumeTransient(VOLUME_DISPLAY_DURATION_MS);
         }
         await this.audioPort.setVolume(this.state.volume);
-    }
-
-    private volumeBar(volume: number): string {
-        const filled = Math.round(clamp(0, VOLUME_MAX, volume) / VOLUME_MAX * VOLUME_BAR_WIDTH);
-        return VOLUME_BAR_FILLED_CHAR.repeat(filled) + " ".repeat(VOLUME_BAR_WIDTH - filled);
-    }
-
-    private startLoadingAnimation() {
-        if(this.loadingAnimationHandle) {
-            return;
-        }
-        this.loadingAnimationPos = 0;
-        this.loadingAnimationHandle = setInterval(() => {
-            this.loadingAnimationPos = (this.loadingAnimationPos + 1) % (LOADING_BAR_WIDTH - LOADING_BAR_SEGMENT_WIDTH + 1);
-            this.refreshDisplay();
-        }, LOADING_BAR_ANIMATION_INTERVAL_MS);
-    }
-
-    private stopLoadingAnimation() {
-        if(this.loadingAnimationHandle) {
-            clearInterval(this.loadingAnimationHandle);
-            this.loadingAnimationHandle = undefined;
-        }
-    }
-
-    private loadingBar(): string {
-        const before = " ".repeat(this.loadingAnimationPos);
-        const after = " ".repeat(LOADING_BAR_WIDTH - LOADING_BAR_SEGMENT_WIDTH - this.loadingAnimationPos);
-        return before + VOLUME_BAR_FILLED_CHAR.repeat(LOADING_BAR_SEGMENT_WIDTH) + after;
-    }
-
-    private enterDebugMode(): void {
-        this.debugPageIndex = 0;
-        this.lastDebugInfo = undefined;
-        this.refreshDebugInfo();
-        this.refreshDisplay();
-        if(this.debugRefreshHandle) {
-            return;
-        }
-        this.debugRefreshHandle = setInterval(() => this.refreshDebugInfo(), DEBUG_REFRESH_INTERVAL_MS);
-    }
-
-    private exitDebugMode(): void {
-        if(this.debugRefreshHandle) {
-            clearInterval(this.debugRefreshHandle);
-            this.debugRefreshHandle = undefined;
-        }
-        this.refreshDisplay();
-    }
-
-    private refreshDebugInfo(): void {
-        if(!this.state.debugMode) {
-            return;
-        }
-        this.systemInfoPort.getDebugInfo()
-            .then((info) => {
-                this.lastDebugInfo = info;
-                if(this.state.debugMode) {
-                    this.refreshDisplay();
-                }
-            })
-            .catch((err) => logger.error("[RadioController] Failed to read debug info:", err));
-    }
-
-    private debugDisplayLines(): [string, string | undefined, { blink?: boolean } | undefined] {
-        const info = this.lastDebugInfo;
-        if(!info) {
-            return ["Debug", "Loading...", undefined];
-        }
-
-        const page = DEBUG_PAGES[this.debugPageIndex] ?? "temp";
-        switch(page) {
-            case "temp": {
-                const flag = info.throttled.throttled || info.throttled.underVoltage ? "!" : "";
-                return ["CPU Temp" + flag, `${info.cpuTempC.toFixed(1)}C  ${info.cpuFreqMhz}MHz`, undefined];
-            }
-            case "throttle": {
-                const flags = (t: typeof info.throttled) => `${t.underVoltage ? "UV " : ""}${t.frequencyCapped ? "FC " : ""}${t.throttled ? "TH " : ""}${t.softTempLimit ? "ST" : ""}`.trim();
-                const now = flags(info.throttled) || "OK";
-                const boot = flags(info.throttledSinceBoot) || "OK";
-                return ["Throttle: " + now, "Since boot: " + boot, undefined];
-            }
-            case "uptime": {
-                const totalMinutes = Math.floor(info.uptimeSeconds / 60);
-                const days = Math.floor(totalMinutes / 1440);
-                const hours = Math.floor((totalMinutes % 1440) / 60);
-                const minutes = totalMinutes % 60;
-                return ["Uptime", `${days}d ${hours}h ${minutes}m`, undefined];
-            }
-            case "memory": {
-                const load = info.loadAverage.map((l) => l.toFixed(2)).join(" ");
-                return ["Memory", `${info.memory.usedMb}/${info.memory.totalMb}MB L:${load}`, undefined];
-            }
-            case "disk":
-                return ["Disk", `${info.disk.usedMb}/${info.disk.totalMb}MB used`, undefined];
-            case "wifi": {
-                const signal = info.wifi.dbm !== undefined ? `${info.wifi.dbm}dBm` : "N/A";
-                return ["WiFi " + (info.wifi.ssid ?? "N/A"), `${signal} ${info.wifi.ip ?? ""}`, undefined];
-            }
-            case "audio":
-                return ["Audio Device", info.audioDeviceDetected ? "Detected" : "NOT FOUND", undefined];
-        }
-    }
-
-    private startTempWarningCheck(): void {
-        if(this.tempWarningCheckHandle) {
-            return;
-        }
-        this.tempWarningCheckHandle = setInterval(() => {
-            if(this.state.debugMode) {
-                return;
-            }
-            this.systemInfoPort.getCpuTempC()
-                .then((tempC) => {
-                    if(tempC >= this.temperatureWarningC) {
-                        this.displayPort.showTransient("Warning", `Case warm ${tempC.toFixed(0)}C`, TEMP_WARNING_DISPLAY_DURATION_MS);
-                    }
-                })
-                .catch((err) => logger.error("[RadioController] Failed to read CPU temperature:", err));
-        }, TEMP_WARNING_CHECK_INTERVAL_MS);
-    }
-
-    private stopTempWarningCheck(): void {
-        if(this.tempWarningCheckHandle) {
-            clearInterval(this.tempWarningCheckHandle);
-            this.tempWarningCheckHandle = undefined;
-        }
     }
 
     private async onSetMute(muted: boolean): Promise<void> {
@@ -436,7 +273,7 @@ export class RadioController {
         }
         logger.log(`[RadioController] Setting mute: ${muted}`);
         this.state.muted = muted;
-        this.refreshDisplay();
+        this.displayService.refresh();
         await this.audioPort.setVolume(this.state.muted ? 0 : this.state.volume);
     }
 
@@ -445,30 +282,8 @@ export class RadioController {
             return;
         }
         logger.log("[RadioController] Enabling Bluetooth pairing");
-        this.clearPairingTimeout();
-        this.state.pairing = true;
-        this.outputPort.setPairingState(true);
-        this.refreshDisplay();
-        this.pairingTimeoutHandle = setTimeout(() => {
-            if(!this.state.pairing) {
-                return;
-            }
-            logger.log("[RadioController] Pairing timed out, reverting to Not Paired");
-            this.state.pairing = false;
-            this.outputPort.setPairingState(false);
-            this.refreshDisplay();
-        }, PAIRING_TIMEOUT_MS);
-        // Doesn't represent real app work pending - never keep the process (or a
-        // test's Jest worker) alive just to wait this out.
-        this.pairingTimeoutHandle.unref?.();
+        this.pairingManager.enable();
         await this.audioPort.enablePairing();
-    }
-
-    private clearPairingTimeout(): void {
-        if(this.pairingTimeoutHandle) {
-            clearTimeout(this.pairingTimeoutHandle);
-            this.pairingTimeoutHandle = undefined;
-        }
     }
 
     private nextMode(): Mode {
@@ -482,41 +297,5 @@ export class RadioController {
             return this.state.preset;
         }
         return wrap(0, numPresets - 1, this.state.preset, 1);
-    }
-
-    private modeLabel(mode: Mode): string {
-        return mode == "internet_radio" ? "Internet Radio" : "Bluetooth";
-    }
-
-    private refreshDisplay() {
-        const [line1, line2, options] = this.displayLines();
-        if(this.state.muted) {
-            this.displayPort.showLines(line1, "MUTED", { blink: true });
-        }else if(options) {
-            this.displayPort.showLines(line1, line2, options);
-        }else {
-            this.displayPort.showLines(line1, line2);
-        }
-    }
-
-    private displayLines(): [string, string | undefined, { blink?: boolean } | undefined] {
-        if(this.state.debugMode) {
-            return this.debugDisplayLines();
-        }
-        if(this.state.mode == "internet_radio") {
-            const name = this.presetPort.getNameByPreset("internet_radio", this.state.preset);
-            const value = this.presetPort.getValueByPreset("internet_radio", this.state.preset);
-            const station = name || value || "No station set";
-            const line2 = this.state.nowPlaying.loading ? this.loadingBar() : this.state.nowPlaying.title;
-            return [station, line2, undefined];
-        }else {
-            if(this.state.pairing) {
-                return ["Pairing", this.state.nowPlaying.title, { blink: true }];
-            }else if(this.state.connected) {
-                return ["Paired", this.state.nowPlaying.title, undefined];
-            }else {
-                return ["Bluetooth", "Not Paired", undefined];
-            }
-        }
     }
 }

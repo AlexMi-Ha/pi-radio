@@ -501,61 +501,39 @@ describe('RadioController', () => {
     // TEMPERATURE WARNING
     // ------------------------
 
-    test('flashes a warning banner when CPU temperature crosses the threshold', async () => {
-        controller.init();
-        await new Promise(resolve => setImmediate(resolve));
+    // Detailed threshold/interval/debug-gating behavior is covered directly
+    // in TemperatureMonitor.test.ts; these just confirm RadioController wires
+    // the monitor's start/stop to power transitions.
 
-        jest.clearAllMocks();
-        systemInfoPort.getCpuTempC.mockResolvedValue(60);
-
+    test('checks temperature periodically while powered on', async () => {
         jest.useFakeTimers();
         try {
-            jest.advanceTimersByTime(15000);
-            await Promise.resolve();
-            await Promise.resolve();
+            controller.init();
+            await jest.advanceTimersByTimeAsync(0);
 
-            expect(displayPort.showTransient).toHaveBeenCalledWith("Warning", "Case warm 60C", 4000);
+            jest.clearAllMocks();
+
+            await jest.advanceTimersByTimeAsync(15000);
+
+            expect(systemInfoPort.getCpuTempC).toHaveBeenCalled();
         } finally {
             jest.useRealTimers();
         }
     });
 
-    test('does not flash a warning banner below the threshold', async () => {
-        controller.init();
-        await new Promise(resolve => setImmediate(resolve));
-
-        jest.clearAllMocks();
-        systemInfoPort.getCpuTempC.mockResolvedValue(40);
-
+    test('stops checking temperature when powered off', async () => {
         jest.useFakeTimers();
         try {
-            jest.advanceTimersByTime(15000);
-            await Promise.resolve();
-            await Promise.resolve();
+            let handler: any;
+            inputPort.onPowerToggle.mockImplementation((cb: any) => handler = cb);
 
-            expect(displayPort.showTransient).not.toHaveBeenCalled();
-        } finally {
-            jest.useRealTimers();
-        }
-    });
+            controller.init();
+            await jest.advanceTimersByTimeAsync(0);
 
-    test('does not check temperature while in debug mode', async () => {
-        let longPressHandler: any;
-        inputPort.onActionLongPress.mockImplementation((cb: any) => longPressHandler = cb);
+            await handler(); // power off
+            jest.clearAllMocks();
 
-        controller.init();
-        await new Promise(resolve => setImmediate(resolve));
-
-        await longPressHandler();
-        await Promise.resolve();
-
-        jest.clearAllMocks();
-        systemInfoPort.getCpuTempC.mockResolvedValue(60);
-
-        jest.useFakeTimers();
-        try {
-            jest.advanceTimersByTime(15000);
-            await Promise.resolve();
+            await jest.advanceTimersByTimeAsync(15000);
 
             expect(systemInfoPort.getCpuTempC).not.toHaveBeenCalled();
         } finally {
