@@ -16,6 +16,7 @@ from .coordinator import PiRadioDebugCoordinator, PiRadioStateCoordinator
 PLATFORMS: list[Platform] = [
     Platform.MEDIA_PLAYER,
     Platform.SELECT,
+    Platform.SWITCH,
     Platform.BINARY_SENSOR,
     Platform.SENSOR,
 ]

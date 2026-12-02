@@ -16,7 +16,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import PiRadioConfigEntry
 from .const import DOMAIN
-from .coordinator import PiRadioDebugCoordinator
+from .coordinator import PiRadioDebugCoordinator, PiRadioStateCoordinator
 
 
 async def async_setup_entry(
@@ -26,6 +26,7 @@ async def async_setup_entry(
 ) -> None:
     async_add_entities(
         [
+            PiRadioNowPlayingSensor(entry),
             PiRadioCpuTemperatureSensor(entry),
             PiRadioCpuFrequencySensor(entry),
             PiRadioUptimeSensor(entry),
@@ -34,6 +35,42 @@ async def async_setup_entry(
             PiRadioWifiSignalSensor(entry),
         ]
     )
+
+
+class PiRadioNowPlayingSensor(CoordinatorEntity[PiRadioStateCoordinator], SensorEntity):
+    """Displays the current nowPlaying title, with subtitle/loading as attributes.
+
+    A plain text sensor is easier to drop onto a dashboard as its own tile
+    than reading media_player's media_title attribute.
+    """
+
+    _attr_has_entity_name = True
+    _attr_name = "Now Playing"
+    _attr_icon = "mdi:music-note"
+
+    def __init__(self, entry: PiRadioConfigEntry) -> None:
+        super().__init__(entry.runtime_data.state_coordinator)
+        self._attr_unique_id = f"{entry.unique_id}_now_playing"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.unique_id)},
+            name=entry.title,
+        )
+
+    @property
+    def _now_playing(self) -> dict:
+        return self.coordinator.data.state.get("nowPlaying") or {}
+
+    @property
+    def native_value(self) -> str | None:
+        return self._now_playing.get("title")
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        now_playing = self._now_playing
+        return {
+            "subtitle": now_playing.get("subtitle"),
+            "loading": now_playing.get("loading", False),
+        }
 
 
 class _PiRadioDebugSensor(CoordinatorEntity[PiRadioDebugCoordinator], SensorEntity):

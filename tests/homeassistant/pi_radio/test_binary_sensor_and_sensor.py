@@ -41,6 +41,27 @@ async def test_cpu_temperature_enabled_by_default(
     assert float(state.state) == 52.3
 
 
+async def test_now_playing_reflects_state(
+    hass, aioclient_mock, mock_state, mock_presets, mock_debug, mock_config_entry
+):
+    mock_state["nowPlaying"] = {"title": "BBC Radio 1", "subtitle": "Now playing", "loading": False}
+    await _setup(hass, aioclient_mock, mock_state, mock_presets, mock_debug, mock_config_entry)
+    state = hass.states.get("sensor.pi_radio_now_playing")
+    assert state.state == "BBC Radio 1"
+    assert state.attributes["subtitle"] == "Now playing"
+    assert state.attributes["loading"] is False
+
+
+async def test_now_playing_missing_keys_does_not_crash(
+    hass, aioclient_mock, mock_state, mock_presets, mock_debug, mock_config_entry
+):
+    mock_state["nowPlaying"] = {}
+    await _setup(hass, aioclient_mock, mock_state, mock_presets, mock_debug, mock_config_entry)
+    state = hass.states.get("sensor.pi_radio_now_playing")
+    assert state.state in ("unknown", None, "")
+    assert state.attributes["subtitle"] is None
+
+
 async def test_wifi_signal_absent_does_not_crash(
     hass, aioclient_mock, mock_state, mock_presets, mock_debug, mock_config_entry
 ):

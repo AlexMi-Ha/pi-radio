@@ -30,6 +30,11 @@ The polling interval (default 10s) can be changed afterwards from the integratio
   now-playing title/artist. There is no play/pause — the firmware only has power and mode.
 - `select.*_preset` — selects among the 5 internet_radio presets. Unavailable while in
   Bluetooth mode, since presets don't apply there.
+- `switch.*_bluetooth_mode` — on = Bluetooth mode, off = Internet Radio mode. A simpler
+  dashboard/automation toggle than `media_player`'s `select_source` for just flipping modes.
+- `sensor.*_now_playing` — current now-playing title as its state, with subtitle/loading as
+  attributes. Easier to put on its own dashboard tile than reading `media_player`'s
+  `media_title` attribute.
 - `binary_sensor.*_bluetooth_connected` / `*_bluetooth_pairing` — read-only bluetooth status.
   There's currently no way to trigger pairing over the API, so there's no pairing button.
 - Diagnostic sensors (disabled by default except CPU temperature): CPU frequency, last boot
