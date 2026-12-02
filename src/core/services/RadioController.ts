@@ -12,6 +12,7 @@ import { clamp, wrap } from "../util/util";
 import { logger } from "../util/Logger";
 import { DebugModeController } from "./DebugModeController";
 import { DisplayService } from "./DisplayService";
+import { MaxTemperatureTracker } from "./MaxTemperatureTracker";
 import { PairingManager } from "./PairingManager";
 import { DEFAULT_TEMP_WARNING_C, TemperatureMonitor } from "./TemperatureMonitor";
 
@@ -75,10 +76,11 @@ export class RadioController {
         this.presetAsyncProcessor = new AsyncProcessor();
         this.pairingAsyncProcessor = new AsyncProcessor();
 
-        this.debugModeController = new DebugModeController(this.state, params.systemInfoPort);
+        const maxTemperatureTracker = new MaxTemperatureTracker();
+        this.debugModeController = new DebugModeController(this.state, params.systemInfoPort, maxTemperatureTracker);
         this.displayService = new DisplayService(this.state, this.displayPort, this.presetPort, this.debugModeController, VOLUME_MAX);
         this.debugModeController.setDisplayService(this.displayService);
-        this.temperatureMonitor = new TemperatureMonitor(this.state, params.systemInfoPort, this.displayPort, params.temperatureWarningC ?? DEFAULT_TEMP_WARNING_C);
+        this.temperatureMonitor = new TemperatureMonitor(this.state, params.systemInfoPort, this.displayPort, params.temperatureWarningC ?? DEFAULT_TEMP_WARNING_C, maxTemperatureTracker);
         this.pairingManager = new PairingManager(this.state, this.outputPort, this.displayService);
     }
 

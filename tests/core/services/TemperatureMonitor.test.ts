@@ -1,10 +1,12 @@
 import { TemperatureMonitor } from '../../../src/core/services/TemperatureMonitor';
+import { MaxTemperatureTracker } from '../../../src/core/services/MaxTemperatureTracker';
 
 describe('TemperatureMonitor', () => {
 
     let systemInfoPort: any;
     let displayPort: any;
     let state: any;
+    let maxTemperatureTracker: MaxTemperatureTracker;
     let monitor: TemperatureMonitor;
 
     beforeEach(() => {
@@ -15,8 +17,9 @@ describe('TemperatureMonitor', () => {
         displayPort = {
             showTransient: jest.fn()
         };
-        state = { debugMode: false };
-        monitor = new TemperatureMonitor(state, systemInfoPort, displayPort, 55);
+        state = { debugMode: false, mode: 'internet_radio' };
+        maxTemperatureTracker = new MaxTemperatureTracker();
+        monitor = new TemperatureMonitor(state, systemInfoPort, displayPort, 55, maxTemperatureTracker);
     });
 
     afterEach(() => {
@@ -66,6 +69,18 @@ describe('TemperatureMonitor', () => {
         await Promise.resolve();
 
         expect(systemInfoPort.getCpuTempC).not.toHaveBeenCalled();
+    });
+
+    test('records the sampled temperature in the max temperature tracker', async () => {
+        systemInfoPort.getCpuTempC.mockResolvedValue(60);
+        monitor.start();
+
+        jest.advanceTimersByTime(15000);
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(maxTemperatureTracker.get()?.tempC).toBe(60);
+        expect(maxTemperatureTracker.get()?.mode).toBe('internet_radio');
     });
 
     test('start() is idempotent (does not create a second interval)', async () => {

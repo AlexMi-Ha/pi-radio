@@ -55,7 +55,7 @@ against power-loss corruption, and how to redeploy updates afterward.
 - Volume: Rotate encoder
 - Mode: Press the mode-toggle button (cycles Internet Radio / Bluetooth)
 - Action button: cycles presets in Internet Radio mode, triggers Bluetooth pairing in Bluetooth mode
-  - Long-press the action button to toggle debug mode, which shows Pi diagnostics (CPU temp/throttling, uptime, memory, disk, WiFi, audio device) on the LCD instead of normal content; while active, the volume knob pages through debug screens and the mute button exits debug mode
+  - Long-press the action button to toggle debug mode, which shows Pi diagnostics (CPU temp/throttling, uptime, memory, disk, WiFi, audio device, max CPU temp reached since boot with the time and mode it happened in) on the LCD instead of normal content; while active, the volume knob pages through debug screens and the mute button exits debug mode
 - Power/Idle: Toggle idle state with designated button
 - LEDs reflect current mode and preset/pairing status; the LCD shows station/track info, and periodically flashes a warning if the CPU gets hot enough to risk the (PLA) case softening
 

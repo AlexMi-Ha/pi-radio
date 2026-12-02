@@ -1,10 +1,12 @@
 import { DebugModeController } from '../../../src/core/services/DebugModeController';
+import { MaxTemperatureTracker } from '../../../src/core/services/MaxTemperatureTracker';
 
 describe('DebugModeController', () => {
 
     let systemInfoPort: any;
     let displayService: any;
     let state: any;
+    let maxTemperatureTracker: MaxTemperatureTracker;
     let controller: DebugModeController;
 
     const debugInfo = {
@@ -28,8 +30,9 @@ describe('DebugModeController', () => {
         displayService = {
             refresh: jest.fn()
         };
-        state = { debugMode: false };
-        controller = new DebugModeController(state, systemInfoPort);
+        state = { debugMode: false, mode: 'internet_radio' };
+        maxTemperatureTracker = new MaxTemperatureTracker();
+        controller = new DebugModeController(state, systemInfoPort, maxTemperatureTracker);
         controller.setDisplayService(displayService);
     });
 
@@ -74,7 +77,21 @@ describe('DebugModeController', () => {
         expect(controller.getDisplayLines()).toEqual(["CPU Temp", "45.0C  1500MHz", undefined]);
 
         controller.page(-1);
-        expect(controller.getDisplayLines()[0]).toBe("Audio Device");
+        expect(controller.getDisplayLines()[0]).toBe("Max Temp");
+    });
+
+    test('maxtemp page shows the recorded max temperature, time, and mode', async () => {
+        maxTemperatureTracker.record(60, 'bluetooth');
+        controller.enter();
+        await Promise.resolve();
+
+        for (let i = 0; i < 7; i++) {
+            controller.page(1);
+        }
+
+        const [line1, line2] = controller.getDisplayLines();
+        expect(line1).toBe("Max Temp");
+        expect(line2).toMatch(/^60\.0C \d{2}:\d{2} BT$/);
     });
 
     test('periodically refreshes debug info while active', async () => {

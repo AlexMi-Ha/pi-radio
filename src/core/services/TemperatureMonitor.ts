@@ -2,6 +2,7 @@ import { State } from "../models/State";
 import { DisplayPort } from "../ports/DisplayPort";
 import { SystemInfoPort } from "../ports/SystemInfoPort";
 import { logger } from "../util/Logger";
+import { MaxTemperatureTracker } from "./MaxTemperatureTracker";
 
 // Independent of debug mode: a periodic check during normal use that warns
 // (via a transient banner) when CPU temperature - used as a proxy for how
@@ -19,7 +20,8 @@ export class TemperatureMonitor {
         private state: State,
         private systemInfoPort: SystemInfoPort,
         private displayPort: DisplayPort,
-        private thresholdC: number
+        private thresholdC: number,
+        private maxTemperatureTracker: MaxTemperatureTracker
     ) {}
 
     start(): void {
@@ -32,6 +34,7 @@ export class TemperatureMonitor {
             }
             this.systemInfoPort.getCpuTempC()
                 .then((tempC) => {
+                    this.maxTemperatureTracker.record(tempC, this.state.mode);
                     if(tempC >= this.thresholdC) {
                         this.displayPort.showTransient("Warning", `Case warm ${tempC.toFixed(0)}C`, TEMP_WARNING_DISPLAY_DURATION_MS);
                     }

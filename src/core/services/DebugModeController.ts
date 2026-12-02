@@ -1,14 +1,19 @@
-import { State } from "../models/State";
+import { Mode, State } from "../models/State";
 import { DebugInfo, SystemInfoPort } from "../ports/SystemInfoPort";
 import { wrap } from "../util/util";
 import { logger } from "../util/Logger";
 import { DisplayService } from "./DisplayService";
+import { MaxTemperatureTracker } from "./MaxTemperatureTracker";
 
 // Debug mode: a long press of the action button takes over the LCD to show
 // Pi diagnostics, paged through with the volume knob (one page per detent).
 const DEBUG_REFRESH_INTERVAL_MS = 3000;
-type DebugPage = "temp" | "throttle" | "uptime" | "memory" | "disk" | "wifi" | "audio";
-const DEBUG_PAGES: DebugPage[] = ["temp", "throttle", "uptime", "memory", "disk", "wifi", "audio"];
+type DebugPage = "temp" | "throttle" | "uptime" | "memory" | "disk" | "wifi" | "audio" | "maxtemp";
+const DEBUG_PAGES: DebugPage[] = ["temp", "throttle", "uptime", "memory", "disk", "wifi", "audio", "maxtemp"];
+
+function modeLabel(mode: Mode): string {
+    return mode == "internet_radio" ? "Radio" : "BT";
+}
 
 export type DisplayLines = [string, string | undefined, { blink?: boolean } | undefined];
 
@@ -22,7 +27,8 @@ export class DebugModeController {
 
     constructor(
         private state: State,
-        private systemInfoPort: SystemInfoPort
+        private systemInfoPort: SystemInfoPort,
+        private maxTemperatureTracker: MaxTemperatureTracker
     ) {}
 
     // Resolves the construction-order cycle with DisplayService (which needs
@@ -65,6 +71,7 @@ export class DebugModeController {
         this.systemInfoPort.getDebugInfo()
             .then((info) => {
                 this.lastDebugInfo = info;
+                this.maxTemperatureTracker.record(info.cpuTempC, this.state.mode);
                 if(this.state.debugMode) {
                     this.displayService.refresh();
                 }
@@ -109,6 +116,15 @@ export class DebugModeController {
             }
             case "audio":
                 return ["Audio Device", info.audioDeviceDetected ? "Detected" : "NOT FOUND", undefined];
+            case "maxtemp": {
+                const max = this.maxTemperatureTracker.get();
+                if(!max) {
+                    return ["Max Temp", "No data yet", undefined];
+                }
+                const hh = max.reachedAt.getHours().toString().padStart(2, "0");
+                const mm = max.reachedAt.getMinutes().toString().padStart(2, "0");
+                return ["Max Temp", `${max.tempC.toFixed(1)}C ${hh}:${mm} ${modeLabel(max.mode)}`, undefined];
+            }
         }
     }
 }
