@@ -3,6 +3,7 @@ import { DisplayPort } from "../../core/ports/DisplayPort";
 import { logger } from "../../core/util/Logger";
 import { ClockDisplayComponent } from "./ClockDisplayComponent";
 import { BootAnimationComponent } from "./BootAnimationComponent";
+import { scrolledWindow } from "./ScrollingText";
 
 // AiP31068L native-I2C LCD controller (Waveshare LCD1602 I2C Module).
 // Every write is a single I2C transaction [control byte][payload...] - no
@@ -155,18 +156,13 @@ export class AipI2cLcdDisplayPort implements DisplayPort {
 
     private renderPersistent(): void {
         if (this.blinkOn) {
-            this.renderRaw(this.scrolledWindow(this.persistentLine1), this.scrolledWindow(this.persistentLine2));
+            this.renderRaw(
+                scrolledWindow(this.persistentLine1, this.scrollOffset),
+                scrolledWindow(this.persistentLine2, this.scrollOffset)
+            );
         } else {
             this.renderRaw("", "");
         }
-    }
-
-    private scrolledWindow(text: string): string {
-        if (text.length <= LINE_WIDTH) return text;
-        // Loop with a one-blank-space gap between repetitions.
-        const looped = text + "   " + text;
-        const offset = this.scrollOffset % (text.length + 3);
-        return looped.slice(offset, offset + LINE_WIDTH);
     }
 
     private startPersistentTimers(): void {

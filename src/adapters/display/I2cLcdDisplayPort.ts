@@ -2,6 +2,7 @@ import i2c, { I2CBus } from "i2c-bus";
 import { DisplayPort } from "../../core/ports/DisplayPort";
 import { logger } from "../../core/util/Logger";
 import { BootAnimationComponent } from "./BootAnimationComponent";
+import { scrolledWindow } from "./ScrollingText";
 
 // PCF8574 I2C LCD backpack bit layout (the ubiquitous "LiquidCrystal_I2C"
 // wiring): P0=RS, P1=RW (unused, always 0), P2=EN, P3=backlight, P4-P7=data
@@ -170,18 +171,13 @@ export class I2cLcdDisplayPort implements DisplayPort {
 
     private renderPersistent(): void {
         if (this.blinkOn) {
-            this.renderRaw(this.scrolledWindow(this.persistentLine1), this.scrolledWindow(this.persistentLine2));
+            this.renderRaw(
+                scrolledWindow(this.persistentLine1, this.scrollOffset),
+                scrolledWindow(this.persistentLine2, this.scrollOffset)
+            );
         } else {
             this.renderRaw("", "");
         }
-    }
-
-    private scrolledWindow(text: string): string {
-        if (text.length <= LINE_WIDTH) return text;
-        // Loop with a one-blank-space gap between repetitions.
-        const looped = text + "   " + text;
-        const offset = this.scrollOffset % (text.length + 3);
-        return looped.slice(offset, offset + LINE_WIDTH);
     }
 
     private startPersistentTimers(): void {
