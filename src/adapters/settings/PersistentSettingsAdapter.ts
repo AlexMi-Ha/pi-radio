@@ -2,7 +2,8 @@
 
 import fs from "fs";
 import path from "path";
-import { Settings, SettingsPort } from "../../core/ports/SettingsPort";
+import { SettingsPort } from "../../core/ports/SettingsPort";
+import { Settings } from "../../core/models/Settings";
 import { logger } from "../../core/util/Logger";
 
 export class PersistentSettingsAdapter implements SettingsPort {

@@ -31,6 +31,7 @@ describe("GpioInputAdapter", () => {
     let adapter: GpioInputAdapter;
     let buttonProc: MockProc;
     let encoderProc: MockProc;
+    let actionProc: MockProc;
 
     beforeEach(() => {
         spawnedProcs.length = 0;
@@ -44,18 +45,25 @@ describe("GpioInputAdapter", () => {
         });
         adapter.start();
 
-        [buttonProc, encoderProc] = spawnedProcs;
+        [buttonProc, encoderProc, actionProc] = spawnedProcs;
     });
 
     test("spawns gpiomon for the buttons with falling-edge detection and debounce", () => {
         expect(buttonProc.args).toEqual(
-            expect.arrayContaining(["--edges", "falling", "--debounce-period", "25", "17", "27", "22", "25"])
+            expect.arrayContaining(["--edges", "falling", "--debounce-period", "25", "17", "27", "25"])
         );
+        expect(buttonProc.args).not.toContain("22");
     });
 
     test("spawns gpiomon for the encoder pins with both-edge detection and no debounce", () => {
         expect(encoderProc.args).toEqual(expect.arrayContaining(["--edges", "both", "23", "24"]));
         expect(encoderProc.args).not.toContain("--debounce-period");
+    });
+
+    test("spawns a dedicated gpiomon for the action pin with both-edge detection and debounce", () => {
+        expect(actionProc.args).toEqual(
+            expect.arrayContaining(["--edges", "both", "--debounce-period", "25", "22"])
+        );
     });
 
     test("power button press fires onPowerToggle callback", (done) => {
@@ -80,13 +88,61 @@ describe("GpioInputAdapter", () => {
         });
     });
 
-    test("action button press fires onActionPress callback", (done) => {
-        const cb = jest.fn();
-        adapter.onActionPress(cb);
+    test("a quick action-button press/release fires onActionPress, not onActionLongPress", (done) => {
+        const shortCb = jest.fn();
+        const longCb = jest.fn();
+        adapter.onActionPress(shortCb);
+        adapter.onActionLongPress(longCb);
 
-        emitLine(buttonProc, "22");
+        const now = Date.now();
+        jest.spyOn(Date, "now")
+            .mockReturnValueOnce(now)
+            .mockReturnValueOnce(now + 100);
+
+        emitLine(actionProc, "22 2"); // press (falling)
+        emitLine(actionProc, "22 1"); // release (rising), 100ms later
+
         setImmediate(() => {
-            expect(cb).toHaveBeenCalledTimes(1);
+            expect(shortCb).toHaveBeenCalledTimes(1);
+            expect(longCb).not.toHaveBeenCalled();
+            jest.restoreAllMocks();
+            done();
+        });
+    });
+
+    test("holding the action button past the threshold fires onActionLongPress, not onActionPress", (done) => {
+        const shortCb = jest.fn();
+        const longCb = jest.fn();
+        adapter.onActionPress(shortCb);
+        adapter.onActionLongPress(longCb);
+
+        const now = Date.now();
+        jest.spyOn(Date, "now")
+            .mockReturnValueOnce(now)
+            .mockReturnValueOnce(now + 900);
+
+        emitLine(actionProc, "22 2"); // press (falling)
+        emitLine(actionProc, "22 1"); // release (rising), 900ms later
+
+        setImmediate(() => {
+            expect(longCb).toHaveBeenCalledTimes(1);
+            expect(shortCb).not.toHaveBeenCalled();
+            jest.restoreAllMocks();
+            done();
+        });
+    });
+
+    test("a release with no prior press is ignored", (done) => {
+        const shortCb = jest.fn();
+        const longCb = jest.fn();
+        adapter.onActionPress(shortCb);
+        adapter.onActionLongPress(longCb);
+
+        emitLine(actionProc, "22 1"); // stray release, no prior press
+
+        setImmediate(() => {
+            expect(shortCb).not.toHaveBeenCalled();
+            expect(longCb).not.toHaveBeenCalled();
             done();
         });
     });
@@ -198,10 +254,11 @@ describe("GpioInputAdapter", () => {
         });
     });
 
-    test("stop kills both gpiomon processes", () => {
+    test("stop kills all gpiomon processes", () => {
         adapter.stop();
 
         expect(buttonProc.kill).toHaveBeenCalledTimes(1);
         expect(encoderProc.kill).toHaveBeenCalledTimes(1);
+        expect(actionProc.kill).toHaveBeenCalledTimes(1);
     });
 });

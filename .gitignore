@@ -5,3 +5,6 @@ presets.json
 settings.json
 
 coverage
+*.bak
+*.3mf
+*.step

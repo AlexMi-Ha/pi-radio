@@ -1,9 +1,10 @@
 // src/adapters/preset/PersistentPresetAdapter.ts
 
-import { Preset, PresetPort } from "../../core/ports/PresetPort";
+import { PresetPort } from "../../core/ports/PresetPort";
 import fs from "fs";
 import path from "path";
 import { _presetModes, PresetMode } from "../../core/models/State";
+import { Preset } from "../../core/models/Preset";
 import { logger } from "../../core/util/Logger";
 
 export class PersistentPresetAdapter implements PresetPort {

@@ -18,6 +18,7 @@ describe('RadioController', () => {
     let apiPort: any;
     let presetPort: any;
     let settingsPort: any;
+    let systemInfoPort: any;
     let state: any;
 
     let controller: RadioController;
@@ -26,6 +27,7 @@ describe('RadioController', () => {
         inputPort = {
             onModeToggle: jest.fn(),
             onActionPress: jest.fn(),
+            onActionLongPress: jest.fn(),
             onVolumeChange: jest.fn(),
             onVolumeMute: jest.fn(),
             onPowerToggle: jest.fn()
@@ -75,6 +77,23 @@ describe('RadioController', () => {
             save: jest.fn()
         };
 
+        systemInfoPort = {
+            getCpuTempC: jest.fn().mockResolvedValue(45),
+            getDebugInfo: jest.fn().mockResolvedValue({
+                cpuTempC: 45,
+                cpuFreqMhz: 1500,
+                throttled: { underVoltage: false, frequencyCapped: false, throttled: false, softTempLimit: false },
+                throttledSinceBoot: { underVoltage: false, frequencyCapped: false, throttled: false, softTempLimit: false },
+                uptimeSeconds: 3661,
+                memory: { totalMb: 974, usedMb: 300, freeMb: 674 },
+                loadAverage: [0.1, 0.2, 0.3],
+                disk: { totalMb: 30000, usedMb: 4000, freeMb: 26000 },
+                wifi: { ssid: "Test", signalPercent: 80, dbm: -55, ip: "1.2.3.4" },
+                audioDeviceDetected: true,
+                warningThresholdC: 55
+            })
+        };
+
         state = {
             power: "power",
             mode: "internet_radio",
@@ -83,6 +102,7 @@ describe('RadioController', () => {
             pairing: false,
             connected: false,
             muted: false,
+            debugMode: false,
             nowPlaying: {}
         };
 
@@ -94,6 +114,7 @@ describe('RadioController', () => {
             apiPort,
             presetPort,
             settingsPort,
+            systemInfoPort,
             state
         });
     });
@@ -376,6 +397,148 @@ describe('RadioController', () => {
 
         expect(state.preset).toBe(1);
         expect(audioPort.playMode).not.toHaveBeenCalled();
+    });
+
+    // ------------------------
+    // DEBUG MODE
+    // ------------------------
+
+    test('long press toggles debug mode on and shows debug content', async () => {
+        let handler: any;
+        inputPort.onActionLongPress.mockImplementation((cb: any) => handler = cb);
+
+        controller.init();
+
+        await new Promise(resolve => setImmediate(resolve));
+
+        jest.clearAllMocks();
+
+        await handler();
+        await Promise.resolve();
+
+        expect(state.debugMode).toBe(true);
+        expect(systemInfoPort.getDebugInfo).toHaveBeenCalled();
+        expect(displayPort.showLines).toHaveBeenCalledWith('CPU Temp', '45.0C  1500MHz');
+    });
+
+    test('second long press toggles debug mode off and restores normal content', async () => {
+        let handler: any;
+        inputPort.onActionLongPress.mockImplementation((cb: any) => handler = cb);
+
+        controller.init();
+
+        await new Promise(resolve => setImmediate(resolve));
+
+        await handler();
+        await Promise.resolve();
+        jest.clearAllMocks();
+
+        await handler();
+
+        expect(state.debugMode).toBe(false);
+        expect(displayPort.showLines).toHaveBeenCalledWith('http://example.com/station', undefined);
+    });
+
+    test('ignores long press while idle', async () => {
+        state.power = "idle";
+        let handler: any;
+        inputPort.onActionLongPress.mockImplementation((cb: any) => handler = cb);
+
+        controller.init();
+
+        await new Promise(resolve => setImmediate(resolve));
+
+        jest.clearAllMocks();
+
+        await handler();
+
+        expect(state.debugMode).toBe(false);
+    });
+
+    test('volume knob pages through debug screens instead of changing volume', async () => {
+        let longPressHandler: any;
+        let volumeHandler: any;
+        inputPort.onActionLongPress.mockImplementation((cb: any) => longPressHandler = cb);
+        inputPort.onVolumeChange.mockImplementation((cb: any) => volumeHandler = cb);
+
+        controller.init();
+
+        await new Promise(resolve => setImmediate(resolve));
+
+        await longPressHandler();
+        await Promise.resolve();
+        jest.clearAllMocks();
+
+        await volumeHandler(6);
+
+        expect(state.volume).toBe(50);
+        expect(audioPort.setVolume).not.toHaveBeenCalled();
+        expect(displayPort.showLines).toHaveBeenCalledWith('Throttle: OK', 'Since boot: OK');
+    });
+
+    test('mute button exits debug mode instead of muting', async () => {
+        let longPressHandler: any;
+        let muteHandler: any;
+        inputPort.onActionLongPress.mockImplementation((cb: any) => longPressHandler = cb);
+        inputPort.onVolumeMute.mockImplementation((cb: any) => muteHandler = cb);
+
+        controller.init();
+
+        await new Promise(resolve => setImmediate(resolve));
+
+        await longPressHandler();
+        await Promise.resolve();
+        jest.clearAllMocks();
+
+        await muteHandler();
+
+        expect(state.debugMode).toBe(false);
+        expect(state.muted).toBe(false);
+        expect(audioPort.setVolume).not.toHaveBeenCalled();
+    });
+
+    // ------------------------
+    // TEMPERATURE WARNING
+    // ------------------------
+
+    // Detailed threshold/interval/debug-gating behavior is covered directly
+    // in TemperatureMonitor.test.ts; these just confirm RadioController wires
+    // the monitor's start/stop to power transitions.
+
+    test('checks temperature periodically while powered on', async () => {
+        jest.useFakeTimers();
+        try {
+            controller.init();
+            await jest.advanceTimersByTimeAsync(0);
+
+            jest.clearAllMocks();
+
+            await jest.advanceTimersByTimeAsync(15000);
+
+            expect(systemInfoPort.getCpuTempC).toHaveBeenCalled();
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    test('stops checking temperature when powered off', async () => {
+        jest.useFakeTimers();
+        try {
+            let handler: any;
+            inputPort.onPowerToggle.mockImplementation((cb: any) => handler = cb);
+
+            controller.init();
+            await jest.advanceTimersByTimeAsync(0);
+
+            await handler(); // power off
+            jest.clearAllMocks();
+
+            await jest.advanceTimersByTimeAsync(15000);
+
+            expect(systemInfoPort.getCpuTempC).not.toHaveBeenCalled();
+        } finally {
+            jest.useRealTimers();
+        }
     });
 
     // ------------------------

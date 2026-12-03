@@ -15,6 +15,7 @@ export class State {
     pairing: boolean;
     connected: boolean;
     muted: boolean;
+    debugMode: boolean;
     nowPlaying: { title?: string, subtitle?: string, loading?: boolean };
 
     constructor() {
@@ -25,6 +26,7 @@ export class State {
         this.pairing = false;
         this.connected = false;
         this.muted = false;
+        this.debugMode = false;
         this.nowPlaying = {};
     }
 }

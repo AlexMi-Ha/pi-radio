@@ -55,8 +55,9 @@ against power-loss corruption, and how to redeploy updates afterward.
 - Volume: Rotate encoder
 - Mode: Press the mode-toggle button (cycles Internet Radio / Bluetooth)
 - Action button: cycles presets in Internet Radio mode, triggers Bluetooth pairing in Bluetooth mode
+  - Long-press the action button to toggle debug mode, which shows Pi diagnostics (CPU temp/throttling, uptime, memory, disk, WiFi, audio device, max CPU temp reached since boot with the time and mode it happened in) on the LCD instead of normal content; while active, the volume knob pages through debug screens and the mute button exits debug mode
 - Power/Idle: Toggle idle state with designated button
-- LEDs reflect current mode and preset/pairing status; the LCD shows station/track info
+- LEDs reflect current mode and preset/pairing status; the LCD shows station/track info, and periodically flashes a warning if the CPU gets hot enough to risk the (PLA) case softening
 
 ## REST API Example
 The Kitchen Radio exposes a REST API for controlling power, mode, volume, and presets. All endpoints are JSON-based. The API is hosted on the port specified when creating the ApiAdapter (e.g., http://localhost:4200).
@@ -76,7 +77,29 @@ The Kitchen Radio exposes a REST API for controlling power, mode, volume, and pr
   "preset": 1,
   "pairing": false,
   "connected": false,
+  "muted": false,
+  "debugMode": false,
   "nowPlaying": { "title": "Artist - Song" }
+}
+```
+
+### Get Debug Info
+
+- Endpoint: GET /api/debug
+- Response:
+```json
+{
+  "cpuTempC": 48.2,
+  "cpuFreqMhz": 1500,
+  "throttled": { "underVoltage": false, "frequencyCapped": false, "throttled": false, "softTempLimit": false },
+  "throttledSinceBoot": { "underVoltage": false, "frequencyCapped": false, "throttled": false, "softTempLimit": false },
+  "uptimeSeconds": 12345,
+  "memory": { "totalMb": 974, "usedMb": 312, "freeMb": 662 },
+  "loadAverage": [0.12, 0.08, 0.05],
+  "disk": { "totalMb": 30000, "usedMb": 4200, "freeMb": 25800 },
+  "wifi": { "ssid": "KitchenWiFi", "signalPercent": 80, "dbm": -55, "ip": "192.168.1.42" },
+  "audioDeviceDetected": true,
+  "warningThresholdC": 55
 }
 ```
 

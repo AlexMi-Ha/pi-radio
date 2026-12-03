@@ -7,6 +7,7 @@ export class MockInputAdapter implements InputPort {
     private volumeMuteCallback?: () => void;
     private modeToggleCallback?: () => void;
     private actionCallback?: () => void;
+    private actionLongPressCallback?: () => void;
     private powerCallback?: () => void;
 
     private rl: readline.Interface;
@@ -34,6 +35,10 @@ export class MockInputAdapter implements InputPort {
         this.actionCallback = callback;
     }
 
+    onActionLongPress(callback: () => void): void {
+        this.actionLongPressCallback = callback;
+    }
+
     onPowerToggle(callback: () => void): void {
         this.powerCallback = callback;
     }
@@ -44,6 +49,7 @@ export class MockInputAdapter implements InputPort {
         logger.log("[Input] 'm' to press the encoder (toggle mute)");
         logger.log("[Input] 't' to toggle mode (internet_radio <-> bluetooth)");
         logger.log("[Input] 'a' to press the action button (cycle preset / trigger pairing)");
+        logger.log("[Input] 'A' to long-press the action button (toggle debug mode)");
         logger.log("[Input] 'p' to toggle power (idle/active)");
 
         this.rl.on("line", (line) => {
@@ -69,12 +75,16 @@ export class MockInputAdapter implements InputPort {
                     this.actionCallback?.();
                     break;
 
+                case "A":
+                    this.actionLongPressCallback?.();
+                    break;
+
                 case "p":
                     this.powerCallback?.();
                     break;
 
                 default:
-                    logger.log("Unknown command. Use v/m/t/a/p.");
+                    logger.log("Unknown command. Use v/m/t/a/A/p.");
             }
         });
     }

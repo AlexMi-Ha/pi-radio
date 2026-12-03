@@ -28,7 +28,13 @@ const el = {
     muteBtn: document.getElementById('mute_btn'),
 
     toast: document.getElementById('toast'),
+
+    debugPanel: document.getElementById('debug_panel'),
+    debugBody: document.getElementById('debug_body'),
 };
+
+const DEBUG_POLL_MS = 5000;
+let debugPollHandle;
 
 let currentState = null;
 let presetValues = emptyPresets();
@@ -75,6 +81,48 @@ function wireEvents() {
     });
 
     el.muteBtn.addEventListener('click', toggleMute);
+
+    el.debugPanel.addEventListener('toggle', () => {
+        if (el.debugPanel.open) {
+            refreshDebugInfo();
+            debugPollHandle = setInterval(refreshDebugInfo, DEBUG_POLL_MS);
+        } else {
+            clearInterval(debugPollHandle);
+        }
+    });
+}
+
+async function refreshDebugInfo() {
+    try {
+        const info = await api.getDebugInfo();
+        renderDebugInfo(info);
+    } catch (err) {
+        el.debugBody.textContent = err?.message ?? String(err);
+    }
+}
+
+function renderDebugInfo(info) {
+    const warn = info.cpuTempC >= info.warningThresholdC;
+    const throttleFlags = Object.entries(info.throttled)
+        .filter(([, v]) => v)
+        .map(([k]) => k);
+
+    el.debugBody.innerHTML = `
+        <div class="debug-row"><span class="status-dot ${warn ? 'pairing' : 'paired'}"></span> CPU ${info.cpuTempC.toFixed(1)}&deg;C @ ${info.cpuFreqMhz}MHz${throttleFlags.length ? ' (' + throttleFlags.join(', ') + ')' : ''}</div>
+        <div class="debug-row">Uptime: ${formatUptime(info.uptimeSeconds)}</div>
+        <div class="debug-row">Memory: ${info.memory.usedMb}/${info.memory.totalMb}MB &middot; Load: ${info.loadAverage.map((l) => l.toFixed(2)).join(' ')}</div>
+        <div class="debug-row">Disk: ${info.disk.usedMb}/${info.disk.totalMb}MB used</div>
+        <div class="debug-row">WiFi: ${info.wifi.ssid ?? 'N/A'} ${info.wifi.dbm !== undefined ? info.wifi.dbm + 'dBm' : ''} ${info.wifi.ip ?? ''}</div>
+        <div class="debug-row">Audio device: ${info.audioDeviceDetected ? 'detected' : 'NOT FOUND'}</div>
+    `;
+}
+
+function formatUptime(totalSeconds) {
+    const totalMinutes = Math.floor(totalSeconds / 60);
+    const days = Math.floor(totalMinutes / 1440);
+    const hours = Math.floor((totalMinutes % 1440) / 60);
+    const minutes = totalMinutes % 60;
+    return `${days}d ${hours}h ${minutes}m`;
 }
 
 async function toggleMute() {

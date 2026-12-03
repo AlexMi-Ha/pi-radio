@@ -99,6 +99,9 @@ above), each with a default placeholder value:
 | `PI_RADIO_VOLUME_STEP`    | `6`     | Volume change per encoder detent  |
 | `PI_RADIO_I2C_BUS`        | `1`     | I2C bus number (`/dev/i2c-1`)     |
 | `PI_RADIO_I2C_LCD_ADDRESS`| `0x3e`  | AiP31068L LCD module I2C address  |
+| `PI_RADIO_ACTION_LONG_PRESS_MS` | `700` | Hold time (ms) on the action button that counts as a long press (toggles debug mode) rather than a short press |
+| `PI_RADIO_TEMP_WARNING_C` | `55`    | CPU temperature (°C) that triggers the periodic overheating-warning banner - a proxy for the PLA case getting warm, not a direct case-temperature reading |
+| `PI_RADIO_WIFI_INTERFACE` | `wlan0` | Network interface read for the WiFi SSID/signal shown in debug mode and `/api/debug` |
 
 Buttons, the encoder's push button, and the encoder's A/B quadrature lines
 are all wired momentary/switch-to-GND, active-low, relying on the Pi's
