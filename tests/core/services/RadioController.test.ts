@@ -163,6 +163,23 @@ describe('RadioController', () => {
         expect(displayPort.setPower).toHaveBeenCalledWith(false);
     });
 
+    test('clears nowPlaying when turning power OFF', async () => {
+        state.nowPlaying = { title: "Some Song", subtitle: "Some Station" };
+
+        let handler: any;
+        inputPort.onPowerToggle.mockImplementation((cb: any) => handler = cb);
+
+        controller.init();
+
+        await new Promise(resolve => setImmediate(resolve));
+
+        jest.clearAllMocks();
+
+        await handler();
+
+        expect(state.nowPlaying).toEqual({});
+    });
+
     test('persists mode/volume/preset via settingsPort when turning power OFF', async () => {
         state.mode = "internet_radio";
         state.preset = 3;

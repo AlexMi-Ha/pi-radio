@@ -1,0 +1,11 @@
+{
+  "domain": "pi_radio",
+  "name": "Pi Radio",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/AlexMi-Ha/pi-radio/blob/main/homeassistant/README.md",
+  "iot_class": "local_polling",
+  "integration_type": "device",
+  "requirements": [],
+  "version": "0.1.0"
+}

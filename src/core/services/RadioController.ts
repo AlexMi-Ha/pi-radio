@@ -188,6 +188,7 @@ export class RadioController {
                 preset: this.state.preset
             });
             await this.audioPort.stop();
+            this.state.nowPlaying = {};
             this.displayService.stopLoading();
             this.temperatureMonitor.stop();
             if(this.state.debugMode) {
